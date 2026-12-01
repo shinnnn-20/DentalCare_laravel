@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
  * @property int $id
  * @property int $bill_id
  * @property string $method
+ * @property string|null $external_reference_number
  * @property string|null $provider
  * @property bool $is_test
  * @property string $applied_amount
@@ -27,6 +28,7 @@ use Illuminate\Support\Carbon;
     'applied_amount',
     'change_amount',
     'method',
+    'external_reference_number',
     'provider',
     'provider_transaction_id',
     'provider_checkout_session_id',

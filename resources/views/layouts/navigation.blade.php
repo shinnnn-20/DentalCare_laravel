@@ -11,7 +11,6 @@
         <a @class(['nav-link', 'nav-link-active' => request()->routeIs('clinic.services.*')]) href="{{ route('clinic.services.index') }}" @if (request()->routeIs('clinic.services.*')) aria-current="page" @endif>Services</a>
     @endif
     @if (auth()->user()->hasRole('admin', 'staff', 'doctor'))
-        <a @class(['nav-link', 'nav-link-active' => request()->routeIs('clinic.availability.*')]) href="{{ route('clinic.availability.index') }}" @if (request()->routeIs('clinic.availability.*')) aria-current="page" @endif>Appointment availability</a>
     @endif
     <a @class(['nav-link', 'nav-link-active' => request()->routeIs('appointments.*', 'clinic.appointments.*')]) href="{{ route('appointments.index') }}" @if (request()->routeIs('appointments.*', 'clinic.appointments.*')) aria-current="page" @endif>Appointments</a>
     @if (auth()->user()->hasRole('admin', 'staff', 'doctor'))

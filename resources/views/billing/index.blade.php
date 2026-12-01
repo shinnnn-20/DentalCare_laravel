@@ -82,6 +82,10 @@
                             <form method="POST" action="{{ route('clinic.payments.store', $bill) }}" class="grid gap-2" data-confirm="Record this payment in the bill ledger? Verify the payment method and amounts before continuing." data-confirm-title="Confirm payment" data-confirm-accept="Record payment">
                                 @csrf
                                 <select class="form-input" name="method" required><option value="cash">Cash</option><option value="gcash">GCash</option><option value="other">Other</option></select>
+                                <label class="form-label text-xs">Patient receipt reference (optional)
+                                    <input class="form-input" type="text" name="external_reference_number" maxlength="100" autocomplete="off" placeholder="Transaction/reference number">
+                                    <span class="font-normal text-slate-500">Copy the reference from the patient's receipt. Leave blank if none.</span>
+                                </label>
                                 <div class="grid grid-cols-2 gap-2"><label class="form-label text-xs">Amount received<input class="form-input" type="text" inputmode="decimal" name="amount" data-money-input pattern="(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?" title="Enter an amount with up to two decimal places." value="{{ number_format($balance, 2, '.', '') }}" required></label><label class="form-label text-xs">Apply to bill<input class="form-input" type="text" inputmode="decimal" name="applied_amount" data-money-input pattern="(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?" title="Enter an amount with up to two decimal places." value="{{ number_format($balance, 2, '.', '') }}" required></label></div>
                                 <button class="btn-secondary justify-self-start">Record payment</button>
                             </form>
@@ -99,6 +103,9 @@
                                             @endif
                                         </p>
                                         <p class="mt-1 text-slate-500">{{ ($payment->paid_at ?? $payment->created_at)->timezone(config('clinic.timezone'))->format('M j, Y g:i A') }}</p>
+                                        @if ($payment->external_reference_number)
+                                            <p class="mt-1 break-all text-slate-500">Patient receipt reference: {{ $payment->external_reference_number }}</p>
+                                        @endif
                                         @if ($payment->provider_transaction_id)
                                             <p class="mt-1 break-all text-slate-500">PayMongo payment: {{ $payment->provider_transaction_id }}</p>
                                             <p class="break-all text-slate-500">Checkout session: {{ $payment->provider_checkout_session_id }}</p>
@@ -287,7 +294,7 @@
                 <section class="bill-print-payments">
                     <h3>Payment details</h3>
                     <table>
-                        <thead><tr><th>Date</th><th>Payment method / provider</th><th>Amount applied</th><th>Provider reference</th><th>AR / Receipt No</th></tr></thead>
+                        <thead><tr><th>Date</th><th>Payment method / provider</th><th>Amount applied</th><th>Payment references</th><th>AR / Receipt No</th></tr></thead>
                         <tbody>
                             @foreach ($bill->payments as $payment)
                                 <tr>
@@ -300,10 +307,13 @@
                                     </td>
                                     <td>₱{{ number_format((float) $payment->applied_amount, 2) }}</td>
                                     <td>
+                                        @if ($payment->external_reference_number)
+                                            Patient receipt: {{ $payment->external_reference_number }}<br>
+                                        @endif
                                         @if ($payment->provider_transaction_id)
                                             Payment: {{ $payment->provider_transaction_id }}<br>
                                             Session: {{ $payment->provider_checkout_session_id }}
-                                        @else
+                                        @elseif (! $payment->external_reference_number)
                                             —
                                         @endif
                                     </td>

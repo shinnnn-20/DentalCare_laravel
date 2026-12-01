@@ -78,6 +78,9 @@
                 <div class="flex justify-between gap-3"><span class="text-slate-500">Amount Received</span><strong>{{ config('clinic.currency_symbol') }}{{ number_format((float) $receipt->payment->amount, 2) }}</strong></div>
                 <div class="flex justify-between gap-3"><span class="text-slate-500">Change</span><strong>{{ config('clinic.currency_symbol') }}{{ number_format((float) $receipt->payment->change_amount, 2) }}</strong></div>
                 <div class="flex justify-between gap-3"><span class="text-slate-500">Status</span><strong>{{ strtoupper(str_replace('_', ' ', $receipt->payment->bill->payment_status)) }}</strong></div>
+                @if ($receipt->payment->external_reference_number)
+                    <div class="flex justify-between gap-3"><span class="text-slate-500">Patient receipt reference</span><strong class="break-all text-right font-semibold">{{ $receipt->payment->external_reference_number }}</strong></div>
+                @endif
                 <div class="flex justify-between gap-3"><span class="text-slate-500">AR / Receipt Number</span><strong>{{ $receipt->receipt_number }}</strong></div>
             </section>
             <section class="bill-print-payments mt-6">

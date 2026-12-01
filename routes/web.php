@@ -2,7 +2,6 @@
 
 use App\Http\Controllers\AccountPasswordController;
 use App\Http\Controllers\AdditionalServiceController;
-use App\Http\Controllers\AppointmentAvailabilityController;
 use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\AppointmentPaymentProofController;
 use App\Http\Controllers\AuthController;
@@ -154,6 +153,7 @@ Route::middleware(['auth', 'active'])->group(function (): void {
 
     Route::prefix('clinic')->name('clinic.')->middleware('role:admin,staff,doctor')->group(function (): void {
         Route::get('/queue', [ClinicWorkflowController::class, 'queue'])->name('queue.index');
+        Route::get('/follow-up-times', [ClinicWorkflowController::class, 'followUpTimes'])->name('follow-up-times');
         Route::get('/appointments/{appointment}/record', [ClinicWorkflowController::class, 'createRecord'])
             ->name('records.create');
         Route::post('/appointments/{appointment}/record', [ClinicWorkflowController::class, 'storeRecord'])
@@ -162,15 +162,6 @@ Route::middleware(['auth', 'active'])->group(function (): void {
         Route::post('/rfid/check-in', [RfidController::class, 'scan'])->name('rfid.scan.submit');
         Route::post('/queue/{appointment}/check-in', [AppointmentController::class, 'checkInFromQueue'])
             ->name('queue.check-in');
-        Route::get('/appointment-availability', [AppointmentAvailabilityController::class, 'index'])
-            ->name('availability.index');
-        Route::post('/appointment-availability', [AppointmentAvailabilityController::class, 'store'])
-            ->name('availability.store');
-        Route::patch('/appointment-availability/{availabilityBlock}', [AppointmentAvailabilityController::class, 'update'])
-            ->name('availability.update');
-        Route::delete('/appointment-availability/{availabilityBlock}', [AppointmentAvailabilityController::class, 'destroy'])
-            ->middleware('role:admin,staff,doctor')
-            ->name('availability.destroy');
     });
 
     Route::prefix('admin')->name('admin.')->middleware('role:admin')->group(function (): void {

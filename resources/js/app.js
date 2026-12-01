@@ -206,11 +206,16 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             const originalValue = discountCardInput.value;
-            const digits = originalValue.replace(/\D/g, '');
+            const maximumDigits = 17;
+            const digits = originalValue.replace(/\D/g, '').slice(0, maximumDigits);
             const digitGroups = [];
             let digitOffset = 0;
+            const groupLengths = digits.length === 17
+                || (discountType.value === 'senior' && digits.length === 16)
+                ? [2, 5, 3]
+                : [2, 4, 3];
 
-            for (const groupLength of [2, 4, 3]) {
+            for (const groupLength of groupLengths) {
                 if (digitOffset >= digits.length) {
                     break;
                 }
@@ -278,6 +283,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 discountCardInput.placeholder = discountType.value === 'pwd'
                     ? 'RR-PPMM-BBB-NNNNNNN'
                     : 'SS-PPMM-BBB-NNNNNN';
+                discountCardInput.pattern = discountType.value === 'pwd'
+                    ? '\\d{2}-\\d{4,5}-\\d{3}-\\d{7}'
+                    : '\\d{2}-\\d{4,5}-\\d{3}-\\d{6,7}';
+                discountCardInput.title = discountType.value === 'pwd'
+                    ? 'Enter 2 digits, 4 or 5 digits, 3 digits, then 7 digits separated by hyphens.'
+                    : 'Enter 2 digits, 4 or 5 digits, 3 digits, then 6 or 7 digits separated by hyphens.';
                 if (!requiresDiscountCard) {
                     discountCardInput.value = '';
                 }
@@ -601,7 +612,7 @@ document.addEventListener('DOMContentLoaded', () => {
             setStatus('Loading times...');
 
             const url = new URL(picker.dataset.availabilityUrl, window.location.origin);
-            url.searchParams.set('month', requestedDate.slice(0, 7));
+            url.searchParams.set('date', requestedDate);
             url.searchParams.set('branch_id', branchId);
             if (appointmentId) {
                 url.searchParams.set('exclude_appointment_id', appointmentId);
@@ -621,8 +632,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     return;
                 }
 
-                availableTimes = Array.isArray(result.days?.[requestedDate])
-                    ? result.days[requestedDate]
+                availableTimes = Array.isArray(result.times)
+                    ? result.times
                     : [];
                 availabilityLoaded = true;
                 if (selectedTime && !availableTimes.includes(selectedTime)) {

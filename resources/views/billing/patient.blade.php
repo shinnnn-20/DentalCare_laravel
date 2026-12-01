@@ -79,6 +79,9 @@
                                     <p class="font-semibold">{{ ucfirst($payment->method) }} payment</p>
                                     <p class="mt-1 text-slate-600">Payment amount · {{ config('clinic.currency_symbol') }}{{ number_format((float) $payment->applied_amount, 2) }}</p>
                                     <p class="mt-1 text-xs text-slate-500">Payment date · {{ ($payment->paid_at ?? $payment->created_at)->timezone(config('clinic.timezone'))->format('M j, Y g:i A') }}</p>
+                                    @if ($payment->external_reference_number)
+                                        <p class="mt-1 break-all text-xs text-slate-500">Patient receipt reference · {{ $payment->external_reference_number }}</p>
+                                    @endif
                                     @if ($payment->provider === 'paymongo' && $payment->is_test)
                                         <p class="mt-2 text-xs font-medium text-amber-700">PayMongo test mode — no real money transferred</p>
                                     @endif

@@ -16,7 +16,6 @@ class GuestRouteProtectionTest extends TestCase
             'appointments.index',
             'appointments.availability',
             'clinic.appointment-records',
-            'clinic.availability.index',
             'patient.billing',
             'clinic.patients.index',
             'clinic.billing.index',

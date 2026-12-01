@@ -14,9 +14,11 @@ use App\Models\Service;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
@@ -27,6 +29,7 @@ class MultipleTreatmentsAndPayMongoCheckoutTest extends TestCase
     public function test_patient_can_book_two_treatments_in_one_appointment(): void
     {
         $this->travelTo(Carbon::parse('2026-10-04 08:00:00', config('clinic.timezone')));
+        Storage::fake('local');
 
         $patient = Patient::factory()->for(User::factory()->create(['role' => 'patient']))->create();
         $branch = Branch::query()->where('slug', 'general-trias')->firstOrFail();
@@ -38,6 +41,8 @@ class MultipleTreatmentsAndPayMongoCheckoutTest extends TestCase
                 'branch_id' => $branch->id,
                 'service_ids' => [$firstService->id, $secondService->id],
                 'appointment_date' => '2026-10-05',
+                'payment_method' => 'gcash',
+                'payment_proof' => UploadedFile::fake()->image('receipt.png'),
             ])
             ->assertRedirectToRoute('appointments.index');
 

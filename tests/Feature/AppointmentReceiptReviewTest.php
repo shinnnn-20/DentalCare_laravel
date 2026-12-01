@@ -20,10 +20,9 @@ class AppointmentReceiptReviewTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_patient_can_submit_a_gcash_receipt_without_a_preset_payment_amount(): void
+    public function test_patient_booking_form_shows_only_gcash_and_the_minimum_fee(): void
     {
         $this->travelTo(Carbon::parse('2026-10-04 08:00:00', config('clinic.timezone')));
-        Storage::fake('local');
         $branch = Branch::factory()->create();
         $patient = Patient::factory()->create();
         $service = Service::factory()->create(['price' => '1001.01']);
@@ -31,13 +30,25 @@ class AppointmentReceiptReviewTest extends TestCase
         $this->actingAs($patient->user)
             ->get(route('appointments.index'))
             ->assertOk()
-            ->assertSee('name="payment_method"', false)
+            ->assertSee('name="payment_method" value="gcash"', false)
+            ->assertSee('GCash (receipt review)')
+            ->assertDontSee('Pay at clinic (walk-in)')
             ->assertSee('name="payment_proof"', false)
             ->assertSee('data-gcash-receipt-panel', false)
             ->assertSee('images/gcash-deposit-qr.png')
-            ->assertSee('No preset payment amount is required when booking.')
+            ->assertSee('Pay at least ₱300 toward the appointment fee')
+            ->assertSee('receipt meets the minimum')
             ->assertDontSee('50%')
             ->assertSeeInOrder(['Notes', 'GCash receipt for appointment review']);
+    }
+
+    public function test_patient_can_submit_a_gcash_receipt_for_appointment_review(): void
+    {
+        $this->travelTo(Carbon::parse('2026-10-04 08:00:00', config('clinic.timezone')));
+        Storage::fake('local');
+        $branch = Branch::factory()->create();
+        $patient = Patient::factory()->create();
+        $service = Service::factory()->create(['price' => '1001.01']);
 
         $this->actingAs($patient->user)->post(route('appointments.store'), [
             'branch_id' => $branch->id,
@@ -59,6 +70,43 @@ class AppointmentReceiptReviewTest extends TestCase
             'notes' => 'Please confirm this booking.',
         ]);
         Storage::disk('local')->assertExists($appointment->payment_proof_path);
+    }
+
+    public function test_patient_cannot_book_with_pay_at_clinic_method(): void
+    {
+        $branch = Branch::factory()->create();
+        $patient = Patient::factory()->create();
+        $service = Service::factory()->create();
+
+        $this->actingAs($patient->user)
+            ->post(route('appointments.store'), [
+                'branch_id' => $branch->id,
+                'service_id' => $service->id,
+                'appointment_date' => '2026-10-05',
+                'payment_method' => 'walk_in',
+            ])
+            ->assertSessionHasErrors([
+                'payment_method' => 'Online appointments require a GCash receipt for review.',
+            ]);
+
+        $this->assertDatabaseCount('appointments', 0);
+    }
+
+    public function test_patient_must_provide_a_payment_method_to_book(): void
+    {
+        $branch = Branch::factory()->create();
+        $patient = Patient::factory()->create();
+        $service = Service::factory()->create();
+
+        $this->actingAs($patient->user)
+            ->post(route('appointments.store'), [
+                'branch_id' => $branch->id,
+                'service_id' => $service->id,
+                'appointment_date' => '2026-10-05',
+            ])
+            ->assertSessionHasErrors('payment_method');
+
+        $this->assertDatabaseCount('appointments', 0);
     }
 
     public function test_gcash_requires_a_receipt_but_not_a_positive_price_estimate(): void
@@ -133,6 +181,7 @@ class AppointmentReceiptReviewTest extends TestCase
             ->assertSee('Pending staff review')
             ->assertSee('View receipt screenshot')
             ->assertSee('Verify receipt')
+            ->assertSee('data-confirm="Confirm the GCash receipt shows at least ₱300 and matches the payment details?"', false)
             ->assertSee('Reject receipt');
 
         $this->actingAs($staff)

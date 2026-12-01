@@ -33,7 +33,7 @@
                 <fieldset
                     class="min-w-0"
                     data-follow-up-time-picker
-                    data-availability-url="{{ route('appointments.availability') }}"
+                    data-availability-url="{{ route('clinic.follow-up-times') }}"
                     data-branch-id="{{ $appointment->branch_id ?? '' }}"
                     data-exclude-appointment-id="{{ $appointment->id }}"
                 >

@@ -9,6 +9,7 @@ use App\Models\Service;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -104,6 +105,9 @@ class AppointmentBranchSupportTest extends TestCase
             ->get(route('appointments.index'))
             ->assertSee('Appointment Records')
             ->assertSee('Select Dental Treatment')
+            ->assertSee('data-service-category-trigger', false)
+            ->assertSee('data-service-category-search', false)
+            ->assertSee('data-service-category-option', false)
             ->assertDontSee('Filter by Branch')
             ->assertDontSee('id="appointment-'.$pending->id.'"', false);
 
@@ -150,9 +154,18 @@ class AppointmentBranchSupportTest extends TestCase
 
         Appointment::factory()->for($patient)->for($service)->create([
             'branch_id' => $generalTrias->id,
-            'starts_at' => '2026-10-26 10:00:00',
+            'starts_at' => '2026-10-26 00:00:00',
             'duration_minutes' => 30,
+            'type' => 'online',
             'status' => 'approved',
+        ]);
+        DB::table('appointment_day_capacities')->insert([
+            'branch_id' => $generalTrias->id,
+            'appointment_date' => '2026-10-26',
+            'daily_limit' => 1,
+            'updated_by' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
 
         $generalAvailability = $this->actingAs($patient->user)->getJson(route('appointments.availability', [
@@ -166,19 +179,27 @@ class AppointmentBranchSupportTest extends TestCase
 
         $generalAvailability->assertOk();
         $otherBranchAvailability->assertOk();
-        $this->assertNotContains('10:00', $generalAvailability->json('days')['2026-10-26']);
-        $this->assertContains('10:00', $otherBranchAvailability->json('days')['2026-10-26']);
+        $this->assertFalse($generalAvailability->json('days')['2026-10-26']);
+        $this->assertTrue($generalAvailability->json('full_dates')['2026-10-26']);
+        $this->assertTrue($otherBranchAvailability->json('days')['2026-10-26']);
 
-        $this->post(route('appointments.store'), [
+        $doctor = User::factory()->create([
+            'role' => 'doctor',
             'branch_id' => $dasmarinas->id,
+        ]);
+        $this->actingAs($doctor)->post(route('appointments.store'), [
+            'branch_id' => $dasmarinas->id,
+            'booking_mode' => 'appointment',
+            'patient_id' => $patient->id,
             'service_id' => $service->id,
             'appointment_date' => '2026-10-26',
-            'appointment_time' => '10:00',
-        ])->assertRedirectToRoute('appointments.index');
+        ])->assertRedirectToRoute('clinic.appointment-records')
+            ->assertSessionHas('status', 'Appointment request submitted for front-desk approval.');
 
         $this->assertDatabaseHas('appointments', [
             'branch_id' => $dasmarinas->id,
-            'starts_at' => '2026-10-26 10:00:00',
+            'starts_at' => '2026-10-26 00:00:00',
+            'type' => 'appointment',
         ]);
     }
 
@@ -206,30 +227,26 @@ class AppointmentBranchSupportTest extends TestCase
             ->assertSee('value="'.$dasmarinasService->id.'" data-branch-ids="'.$dasmarinas->id.'"', false)
             ->assertSee('value="'.$sharedService->id.'" data-branch-ids="'.$generalTrias->id.','.Branch::query()->where('slug', 'trece')->value('id').'"', false);
 
-        $this->getJson(route('appointments.availability', [
-            'month' => '2026-10',
+        $staff = User::factory()->create(['role' => 'staff']);
+        $this->actingAs($staff)->post(route('appointments.store'), [
             'branch_id' => $generalTrias->id,
+            'patient_id' => $patient->id,
             'service_id' => $dasmarinasService->id,
-        ]))->assertUnprocessable();
-
-        $this->post(route('appointments.store'), [
-            'branch_id' => $generalTrias->id,
-            'service_id' => $dasmarinasService->id,
-            'appointment_date' => '2026-10-26',
-            'appointment_time' => '10:00',
         ])->assertSessionHasErrors('service_id');
 
         $this->post(route('appointments.store'), [
             'branch_id' => $dasmarinas->id,
+            'patient_id' => $patient->id,
             'service_id' => $dasmarinasService->id,
-            'appointment_date' => '2026-10-26',
-            'appointment_time' => '10:00',
-        ])->assertRedirectToRoute('appointments.index');
+        ])->assertRedirectToRoute('clinic.appointment-records')
+            ->assertSessionHas('status', 'Walk-in appointment added to the queue.');
 
         $this->assertDatabaseHas('appointments', [
             'patient_id' => $patient->id,
             'branch_id' => $dasmarinas->id,
             'service_id' => $dasmarinasService->id,
+            'starts_at' => '2026-10-21 10:00:00',
+            'type' => 'walk_in',
         ]);
         $this->assertDatabaseHas('services', [
             'id' => $sharedService->id,
@@ -252,11 +269,7 @@ class AppointmentBranchSupportTest extends TestCase
             ->for(User::factory()->create(['role' => 'patient', 'name' => 'Trece Branch Patient']))
             ->create(['branch_id' => $trece->id]);
         $service = Service::factory()->create(['duration_minutes' => 30]);
-        $bookingBranches = [
-            [$generalTrias, '10:00'],
-            [$dasmarinas, '10:30'],
-            [$trece, '11:00'],
-        ];
+        $bookingBranches = [$generalTrias, $dasmarinas, $trece];
 
         $this->actingAs($doctor)
             ->get(route('appointments.index'))
@@ -269,34 +282,27 @@ class AppointmentBranchSupportTest extends TestCase
             ->assertSee('>Walk-in</option>', false)
             ->assertSee('>Appointment</option>', false);
 
-        foreach ($bookingBranches as [$branch, $time]) {
-            $this->getJson(route('appointments.availability', [
-                'month' => '2026-10',
-                'branch_id' => $branch->id,
-                'service_id' => $service->id,
-            ]))
-                ->assertOk()
-                ->assertJsonFragment([$time]);
-
+        foreach ($bookingBranches as $branch) {
             $this->post(route('appointments.store'), [
                 'branch_id' => $branch->id,
                 'patient_id' => $patient->id,
                 'service_id' => $service->id,
-                'appointment_date' => '2026-10-26',
-                'appointment_time' => $time,
+                'booking_mode' => 'walk_in',
             ])->assertRedirectToRoute('clinic.appointment-records');
 
             $this->assertDatabaseHas('appointments', [
                 'patient_id' => $patient->id,
                 'branch_id' => $branch->id,
-                'starts_at' => '2026-10-26 '.$time.':00',
+                'starts_at' => '2026-10-21 10:00:00',
                 'type' => 'walk_in',
                 'status' => 'checked_in',
             ]);
         }
+
+        $this->assertDatabaseCount('queue_entries', 3);
     }
 
-    public function test_doctor_can_schedule_an_appointment_at_their_assigned_branch_without_extra_approval(): void
+    public function test_doctor_can_submit_a_date_only_appointment_at_their_assigned_branch(): void
     {
         $this->travelTo(Carbon::parse('2026-10-21 09:00:00', config('clinic.timezone')));
         $trece = Branch::query()->where('slug', 'trece')->firstOrFail();
@@ -316,10 +322,9 @@ class AppointmentBranchSupportTest extends TestCase
                 'patient_id' => $patient->id,
                 'service_id' => $service->id,
                 'appointment_date' => '2026-10-26',
-                'appointment_time' => '10:00',
             ])
             ->assertRedirectToRoute('clinic.appointment-records')
-            ->assertSessionHas('status', 'Appointment scheduled.');
+            ->assertSessionHas('status', 'Appointment request submitted for front-desk approval.');
 
         $appointment = Appointment::query()
             ->where('patient_id', $patient->id)
@@ -330,8 +335,8 @@ class AppointmentBranchSupportTest extends TestCase
             'patient_id' => $patient->id,
             'branch_id' => $trece->id,
             'type' => 'appointment',
-            'starts_at' => '2026-10-26 10:00:00',
-            'status' => 'approved',
+            'starts_at' => '2026-10-26 00:00:00',
+            'status' => 'pending',
         ]);
         $this->assertDatabaseMissing('queue_entries', [
             'appointment_id' => $appointment->id,
@@ -342,17 +347,28 @@ class AppointmentBranchSupportTest extends TestCase
             'module' => 'appointments',
         ]);
 
-        $treceDoctor = User::factory()->create([
-            'role' => 'doctor',
+        $treceStaff = User::factory()->create([
+            'role' => 'staff',
             'branch_id' => $trece->id,
         ]);
+        DB::table('appointment_day_capacities')->insert([
+            'branch_id' => $trece->id,
+            'appointment_date' => '2026-10-26',
+            'daily_limit' => 2,
+            'updated_by' => $treceStaff->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
-        $this->actingAs($treceDoctor)
-            ->get(route('clinic.appointment-records'))
-            ->assertSee('Approved Appointments')
+        $this->actingAs($treceStaff)
+            ->get(route('clinic.appointment-records', [
+                'branch_id' => $trece->id,
+                'date' => '2026-10-26',
+            ]))
+            ->assertSee('Pending Appointments')
             ->assertSee('Same Branch Scheduled Patient')
             ->assertSee('id="appointment-'.$appointment->id.'"', false)
-            ->assertViewHas('appointmentSections', fn (array $sections): bool => $sections['Approved Appointments']
+            ->assertViewHas('appointmentSections', fn (array $sections): bool => $sections['Pending Appointments']
                 ->contains(fn (Appointment $visibleAppointment): bool => $visibleAppointment->is($appointment)));
     }
 
@@ -369,9 +385,17 @@ class AppointmentBranchSupportTest extends TestCase
             ->for(User::factory()->create(['role' => 'patient', 'name' => 'Cross Branch Scheduled Patient']))
             ->create(['branch_id' => $trece->id]);
         $service = Service::factory()->create(['duration_minutes' => 30]);
-        $treceDoctor = User::factory()->create([
-            'role' => 'doctor',
+        $treceStaff = User::factory()->create([
+            'role' => 'staff',
             'branch_id' => $trece->id,
+        ]);
+        DB::table('appointment_day_capacities')->insert([
+            'branch_id' => $trece->id,
+            'appointment_date' => '2026-10-26',
+            'daily_limit' => 2,
+            'updated_by' => $treceStaff->id,
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
 
         $this->actingAs($bookingDoctor)
@@ -381,7 +405,6 @@ class AppointmentBranchSupportTest extends TestCase
                 'patient_id' => $patient->id,
                 'service_id' => $service->id,
                 'appointment_date' => '2026-10-26',
-                'appointment_time' => '10:00',
             ])
             ->assertRedirectToRoute('clinic.appointment-records')
             ->assertSessionHas('status', 'Appointment request submitted to the selected branch for approval.');
@@ -395,6 +418,7 @@ class AppointmentBranchSupportTest extends TestCase
             'patient_id' => $patient->id,
             'branch_id' => $trece->id,
             'type' => 'appointment',
+            'starts_at' => '2026-10-26 00:00:00',
             'status' => 'pending',
         ]);
         $this->assertDatabaseMissing('queue_entries', ['appointment_id' => $appointment->id]);
@@ -411,8 +435,11 @@ class AppointmentBranchSupportTest extends TestCase
             'status' => 'pending',
         ]);
 
-        $this->actingAs($treceDoctor)
-            ->get(route('clinic.appointment-records'))
+        $this->actingAs($treceStaff)
+            ->get(route('clinic.appointment-records', [
+                'branch_id' => $trece->id,
+                'date' => '2026-10-26',
+            ]))
             ->assertSee('Pending Appointments')
             ->assertSee('Cross Branch Scheduled Patient')
             ->assertSee(route('appointments.transition', [$appointment, 'approve']), false)
@@ -430,7 +457,7 @@ class AppointmentBranchSupportTest extends TestCase
         $this->assertDatabaseMissing('queue_entries', ['appointment_id' => $appointment->id]);
     }
 
-    public function test_doctor_must_choose_a_date_and_time_for_a_scheduled_appointment(): void
+    public function test_doctor_must_choose_a_date_for_a_scheduled_appointment(): void
     {
         $doctor = User::factory()->create([
             'role' => 'doctor',
@@ -446,13 +473,13 @@ class AppointmentBranchSupportTest extends TestCase
                 'patient_id' => $patient->id,
                 'service_id' => $service->id,
             ])
-            ->assertSessionHasErrors('starts_at');
+            ->assertSessionHasErrors('appointment_date');
 
         $this->assertDatabaseCount('appointments', 0);
     }
 
     #[DataProvider('clinicStaffRoles')]
-    public function test_admin_and_staff_can_change_branch_only_when_destination_time_is_available(string $role): void
+    public function test_admin_and_staff_can_change_branch_only_when_destination_date_has_capacity(string $role): void
     {
         $this->travelTo(Carbon::parse('2026-10-21 09:00:00', config('clinic.timezone')));
         $user = User::factory()->create(['role' => $role]);
@@ -473,25 +500,31 @@ class AppointmentBranchSupportTest extends TestCase
             'duration_minutes' => 30,
             'status' => 'approved',
         ]);
+        DB::table('appointment_day_capacities')->insert([
+            'branch_id' => $trece->id,
+            'appointment_date' => '2026-10-26',
+            'daily_limit' => 1,
+            'updated_by' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         $this->actingAs($user)
             ->patch(route('clinic.appointments.reschedule', $appointment), [
                 'branch_id' => $dasmarinas->id,
                 'appointment_date' => '2026-10-26',
-                'appointment_time' => '10:00',
             ])
             ->assertSessionHasNoErrors();
 
         $appointment->refresh();
         $this->assertSame($dasmarinas->id, $appointment->branch_id);
-        $this->assertSame('2026-10-26 10:00:00', $appointment->starts_at->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-10-26 00:00:00', $appointment->starts_at->format('Y-m-d H:i:s'));
 
         $this->patch(route('clinic.appointments.reschedule', $appointment), [
             'branch_id' => $trece->id,
             'appointment_date' => '2026-10-26',
-            'appointment_time' => '10:00',
         ])->assertSessionHasErrors([
-            'starts_at' => 'That time is no longer available. Choose another time.',
+            'appointment_date' => 'The daily appointment approval limit has been reached for this branch and date. Choose another date.',
         ]);
 
         $this->assertSame($dasmarinas->id, $appointment->fresh()->branch_id);
@@ -515,7 +548,6 @@ class AppointmentBranchSupportTest extends TestCase
             ->patch(route('clinic.appointments.reschedule', $appointment), [
                 'branch_id' => $trece->id,
                 'appointment_date' => '2026-10-26',
-                'appointment_time' => '10:30',
             ])
             ->assertForbidden();
 
@@ -548,15 +580,15 @@ class AppointmentBranchSupportTest extends TestCase
     public function test_booking_rejects_a_branch_that_does_not_exist(): void
     {
         $this->travelTo(Carbon::parse('2026-10-21 09:00:00', config('clinic.timezone')));
+        $staff = User::factory()->create(['role' => 'staff']);
         $patient = Patient::factory()->for(User::factory()->create(['role' => 'patient']))->create();
         $service = Service::factory()->create();
 
-        $this->actingAs($patient->user)
+        $this->actingAs($staff)
             ->post(route('appointments.store'), [
                 'branch_id' => 999999,
+                'patient_id' => $patient->id,
                 'service_id' => $service->id,
-                'appointment_date' => '2026-10-26',
-                'appointment_time' => '10:00',
             ])
             ->assertSessionHasErrors('branch_id');
 

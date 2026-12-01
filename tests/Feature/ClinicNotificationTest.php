@@ -11,10 +11,12 @@ use App\Models\Service;
 use App\Models\User;
 use App\Notifications\ClinicActivityNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class ClinicNotificationTest extends TestCase
@@ -24,6 +26,7 @@ class ClinicNotificationTest extends TestCase
     public function test_patient_booking_creates_one_database_notification_for_each_active_clinic_user(): void
     {
         $this->travelTo('2026-10-07 08:00:00');
+        Storage::fake('local');
         $admin = User::factory()->create(['role' => 'admin']);
         $staff = User::factory()->create(['role' => 'staff']);
         $inactiveStaff = User::factory()->create(['role' => 'staff', 'is_active' => false]);
@@ -38,6 +41,8 @@ class ClinicNotificationTest extends TestCase
             'service_id' => $service->id,
             'appointment_date' => '2026-10-08',
             'appointment_time' => '14:00',
+            'payment_method' => 'gcash',
+            'payment_proof' => UploadedFile::fake()->image('receipt.png'),
         ]);
 
         $response->assertRedirectToRoute('appointments.index');

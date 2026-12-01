@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Appointment;
-use App\Models\AppointmentAvailabilityBlock;
 use App\Models\Branch;
 use App\Models\Patient;
 use App\Models\QueueEntry;
@@ -383,9 +382,6 @@ class AppointmentController extends Controller
         $isDoctor = $user->hasRole('doctor');
         abort_unless($isPatient || $user->hasRole('admin', 'staff', 'doctor'), 403);
         abort_if($user->hasRole('doctor') && $user->branch_id === null, 403);
-        if ($isPatient && ! $request->filled('payment_method')) {
-            $request->merge(['payment_method' => 'walk_in']);
-        }
         $isGcashRequest = $isPatient && $request->input('payment_method') === 'gcash';
         if ($isDoctor && ! $request->exists('booking_mode')) {
             $request->merge(['booking_mode' => 'walk_in']);
@@ -412,7 +408,7 @@ class AppointmentController extends Controller
             'branch_id' => ['required', 'integer', 'exists:branches,id'],
             'patient_id' => [$isPatient ? 'nullable' : 'required', 'integer', 'exists:patients,id'],
             'booking_mode' => [$isDoctor ? 'sometimes' : 'prohibited', Rule::in(['walk_in', 'appointment'])],
-            'payment_method' => [$isPatient ? 'required' : 'prohibited', Rule::in(['walk_in', 'gcash'])],
+            'payment_method' => [$isPatient ? 'required' : 'prohibited', Rule::in(['gcash'])],
             'payment_proof' => $isGcashRequest
                 ? ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']
                 : ['prohibited'],
@@ -423,6 +419,8 @@ class AppointmentController extends Controller
             'appointment_time' => ['prohibited'],
             'starts_at' => ['prohibited'],
             'notes' => ['nullable', 'string', 'max:2000'],
+        ], [
+            'payment_method.in' => 'Online appointments require a GCash receipt for review.',
         ]);
         if ($user->hasRole('staff')
             && $user->branch_id !== null
@@ -1223,18 +1221,6 @@ class AppointmentController extends Controller
         }
 
         $endsAt = $startsAt->copy()->addMinutes($durationMinutes);
-        $availabilityIsBlocked = AppointmentAvailabilityBlock::query()
-            ->where('branch_id', $branchId)
-            ->where('is_active', true)
-            ->where('starts_at', '<', $endsAt->format('Y-m-d H:i:s'))
-            ->where('ends_at', '>', $startsAt->format('Y-m-d H:i:s'))
-            ->exists();
-
-        if ($availabilityIsBlocked) {
-            throw ValidationException::withMessages([
-                'starts_at' => 'This time is blocked for the selected branch. Choose another available time.',
-            ]);
-        }
 
         $existingAppointments = Appointment::query()
             ->where('branch_id', $branchId)

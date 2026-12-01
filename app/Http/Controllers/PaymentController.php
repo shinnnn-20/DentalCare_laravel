@@ -35,10 +35,21 @@ class PaymentController extends Controller
             }
         }
 
+        $externalReferenceNumber = $request->input('external_reference_number');
+        if (is_string($externalReferenceNumber)) {
+            $externalReferenceNumber = trim($externalReferenceNumber);
+            $request->merge([
+                'external_reference_number' => $externalReferenceNumber === '' ? null : $externalReferenceNumber,
+            ]);
+        }
+
         $data = $request->validate([
             'method' => ['required', 'in:cash,gcash,other'],
             'amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:1000000'],
             'applied_amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:1000000'],
+            'external_reference_number' => ['nullable', 'string', 'max:100'],
+        ], [
+            'external_reference_number.max' => 'The patient receipt reference may not exceed 100 characters.',
         ]);
 
         $payment = DB::transaction(function () use ($bill, $data, $request, $appointmentCompletion): Payment {
@@ -64,6 +75,7 @@ class PaymentController extends Controller
                 'applied_amount' => number_format($applied / 100, 2, '.', ''),
                 'change_amount' => number_format(($received - $applied) / 100, 2, '.', ''),
                 'method' => $data['method'],
+                'external_reference_number' => $data['external_reference_number'] ?? null,
                 'processed_by' => $request->user()->id,
             ]);
             $payment->update(['transaction_id' => sprintf('TXN-%s-%06d', now()->format('Ymd'), $payment->id)]);

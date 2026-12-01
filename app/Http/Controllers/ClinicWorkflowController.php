@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Appointment;
-use App\Models\AppointmentAvailabilityBlock;
 use App\Models\AuditLog;
 use App\Models\Bill;
 use App\Models\Branch;
@@ -20,6 +19,7 @@ use App\Services\AuditTrail;
 use App\Services\ClinicNotificationService;
 use App\Services\ClinicRevenueReport;
 use App\Services\DentistPerformanceReport;
+use App\Services\PhilippineHolidayCalendar;
 use App\Services\SmsNotifier;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -88,6 +88,7 @@ class ClinicWorkflowController extends Controller
         Appointment $appointment,
         AuditTrail $auditTrail,
         ClinicNotificationService $notifications,
+        PhilippineHolidayCalendar $holidayCalendar,
     ): RedirectResponse {
         $this->authorizeAssignedBranch($request, $appointment);
 
@@ -123,6 +124,23 @@ class ClinicWorkflowController extends Controller
             'follow_up_time' => ['nullable', 'date_format:H:i'],
         ]);
 
+        if (isset($data['follow_up_time'])) {
+            $availableTimes = $appointment->branch_id === null
+                ? []
+                : $this->availableFollowUpTimes(
+                    Carbon::parse($data['follow_up_date'], config('clinic.timezone')),
+                    (int) $appointment->branch_id,
+                    $appointment->id,
+                    $holidayCalendar,
+                );
+
+            if (! in_array($data['follow_up_time'], $availableTimes, true)) {
+                throw ValidationException::withMessages([
+                    'follow_up_time' => 'Choose an available follow-up time for the selected date.',
+                ]);
+            }
+        }
+
         $record = DentalRecord::create([
             ...$data,
             'patient_id' => $appointment->patient_id,
@@ -152,6 +170,117 @@ class ClinicWorkflowController extends Controller
         );
 
         return $this->redirectToAppointment($request, $appointment, 'Dental record saved.');
+    }
+
+    public function followUpTimes(Request $request, PhilippineHolidayCalendar $holidayCalendar): JsonResponse
+    {
+        $user = $request->user();
+        abort_if($user->hasRole('doctor') && $user->branch_id === null, 403);
+
+        $data = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d'],
+            'branch_id' => ['required', 'integer', 'exists:branches,id'],
+            'exclude_appointment_id' => ['nullable', 'integer', 'exists:appointments,id'],
+        ]);
+        $branchId = (int) $data['branch_id'];
+
+        if (
+            $user->hasRole('staff', 'doctor')
+            && $user->branch_id !== null
+            && $branchId !== (int) $user->branch_id
+        ) {
+            abort(404);
+        }
+
+        $excludedAppointmentId = null;
+        if (isset($data['exclude_appointment_id'])) {
+            $excludedAppointment = Appointment::query()
+                ->whereKey((int) $data['exclude_appointment_id'])
+                ->where('branch_id', $branchId)
+                ->firstOrFail();
+            $excludedAppointmentId = (int) $excludedAppointment->id;
+        }
+
+        $date = Carbon::createFromFormat('!Y-m-d', $data['date'], config('clinic.timezone'));
+
+        return response()->json([
+            'date' => $date->toDateString(),
+            'times' => $this->availableFollowUpTimes(
+                $date,
+                $branchId,
+                $excludedAppointmentId,
+                $holidayCalendar,
+            ),
+        ]);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function availableFollowUpTimes(
+        Carbon $date,
+        int $branchId,
+        ?int $excludedAppointmentId,
+        PhilippineHolidayCalendar $holidayCalendar,
+    ): array {
+        $timezone = config('clinic.timezone');
+        $date = $date->copy()->setTimezone($timezone)->startOfDay();
+
+        if (
+            $date->lt(today($timezone))
+            || $date->dayOfWeekIso === 7
+            || $holidayCalendar->nameFor($date) !== null
+        ) {
+            return [];
+        }
+
+        $dayEnd = $date->copy()->addDay();
+        $appointments = Appointment::query()
+            ->where('branch_id', $branchId)
+            ->where('starts_at', '>=', $date->format('Y-m-d H:i:s'))
+            ->where('starts_at', '<', $dayEnd->format('Y-m-d H:i:s'))
+            ->whereNotIn('status', ['cancelled', 'rejected', 'completed', 'no_show'])
+            ->when(
+                $excludedAppointmentId !== null,
+                fn (Builder $query): Builder => $query->whereKeyNot($excludedAppointmentId),
+            )
+            ->get(['starts_at', 'duration_minutes']);
+        $now = now($timezone);
+        $intervalMinutes = 60;
+        $times = [];
+
+        foreach ([[600, 720], [780, 1020]] as [$opensAt, $closesAt]) {
+            for ($minutes = $opensAt; $minutes + $intervalMinutes <= $closesAt; $minutes += $intervalMinutes) {
+                $startsAt = $date->copy()->setTime(intdiv($minutes, 60), $minutes % 60);
+                $endsAt = $startsAt->copy()->addMinutes($intervalMinutes);
+
+                if ($startsAt->lessThanOrEqualTo($now)) {
+                    continue;
+                }
+
+                $isOccupied = $appointments->contains(function (Appointment $appointment) use ($startsAt, $endsAt, $timezone): bool {
+                    $appointmentStartsAt = $this->clinicDateTime($appointment->starts_at, $timezone);
+                    $appointmentEndsAt = $appointmentStartsAt->copy()->addMinutes((int) $appointment->duration_minutes);
+
+                    return $appointmentStartsAt->lessThan($endsAt) && $appointmentEndsAt->greaterThan($startsAt);
+                });
+
+                if (! $isOccupied) {
+                    $times[] = $startsAt->format('H:i');
+                }
+            }
+        }
+
+        return $times;
+    }
+
+    private function clinicDateTime(Carbon $dateTime, string $timezone): Carbon
+    {
+        return Carbon::createFromFormat(
+            '!Y-m-d H:i:s',
+            $dateTime->format('Y-m-d H:i:s'),
+            $timezone,
+        );
     }
 
     /**
@@ -267,8 +396,28 @@ class ClinicWorkflowController extends Controller
             $request->merge(['items' => $itemsInput]);
         }
 
+        $discountCardNumber = $request->input('discount_card_number');
+        if (is_string($discountCardNumber)) {
+            $request->merge(['discount_card_number' => trim($discountCardNumber)]);
+        }
+
         if (! $request->exists('discount_type')) {
             $request->merge(['discount_type' => 'percentage']);
+        }
+
+        $discountCardNumberRules = [
+            'nullable',
+            'string',
+            'max:20',
+            'required_if:discount_type,senior,pwd',
+        ];
+        $discountCardNumberPattern = match ($request->input('discount_type')) {
+            'senior' => '/^\d{2}-\d{4,5}-\d{3}-\d{6,7}$/D',
+            'pwd' => '/^\d{2}-\d{4,5}-\d{3}-\d{7}$/D',
+            default => null,
+        };
+        if ($discountCardNumberPattern !== null) {
+            $discountCardNumberRules[] = 'regex:'.$discountCardNumberPattern;
         }
 
         $discountValueRules = $request->input('discount_type') === 'percentage'
@@ -277,12 +426,15 @@ class ClinicWorkflowController extends Controller
         $rules = [
             'discount_type' => ['required', 'string', Rule::in(['none', 'senior', 'pwd', 'percentage'])],
             'discount_value' => $discountValueRules,
-            'discount_card_number' => ['nullable', 'string', 'max:100', 'required_if:discount_type,senior,pwd'],
+            'discount_card_number' => $discountCardNumberRules,
             'downpayment_amount' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:1000000'],
             'downpayment_method' => ['nullable', 'required_with:downpayment_amount', Rule::in(['cash', 'gcash', 'other'])],
         ];
         $messages = [
             'discount_card_number.required_if' => 'Enter the Senior or PWD card number before applying this discount.',
+            'discount_card_number.regex' => $request->input('discount_type') === 'pwd'
+                ? 'Enter a valid PWD card ID using the displayed digit groups and hyphens.'
+                : 'Enter a valid Senior card ID using the displayed digit groups and hyphens.',
         ];
 
         if ($services->count() === 1) {
@@ -611,7 +763,6 @@ class ClinicWorkflowController extends Controller
                 'unassigned',
                 ...$reportDentists->map(static fn (User $dentist): string => (string) $dentist->id)->all(),
             ])],
-            'availability_period' => ['nullable', Rule::in(['month', 'year'])],
         ]);
         $from = $filters['from'] ?? today(config('clinic.timezone'))->toDateString();
         $to = $filters['to'] ?? today(config('clinic.timezone'))->toDateString();
@@ -721,59 +872,6 @@ class ClinicWorkflowController extends Controller
             'percentage' => (float) $row->total / $statusTotal * 100,
         ])->all();
 
-        $availabilityPeriod = $filters['availability_period'] ?? 'month';
-        $availabilityBreakdown = [];
-        $availabilityCursor = $rangeStart->copy()->startOfMonth();
-
-        while ($availabilityCursor->lessThanOrEqualTo($rangeEnd)) {
-            $availabilityKey = $availabilityPeriod === 'year'
-                ? $availabilityCursor->format('Y')
-                : $availabilityCursor->format('Y-m');
-            $availabilityBreakdown[$availabilityKey] = [
-                'label' => $availabilityPeriod === 'year'
-                    ? $availabilityCursor->format('Y')
-                    : $availabilityCursor->format('M Y'),
-                'blocks' => 0,
-                'hours' => 0.0,
-            ];
-            $availabilityCursor = $availabilityPeriod === 'year'
-                ? $availabilityCursor->copy()->endOfYear()->addSecond()
-                : $availabilityCursor->copy()->endOfMonth()->addSecond();
-        }
-
-        $availabilityQuery = AppointmentAvailabilityBlock::query()
-            ->where('is_active', true)
-            ->where('starts_at', '<=', $rangeEnd->format('Y-m-d H:i:s'))
-            ->where('ends_at', '>', $rangeStart->format('Y-m-d H:i:s'));
-
-        if ($branchId === 'unassigned') {
-            $availabilityBlocks = collect();
-        } else {
-            $availabilityBlocks = $availabilityQuery
-                ->when($branchId !== null, fn (Builder $query): Builder => $query->where('branch_id', $branchId))
-                ->get(['starts_at', 'ends_at']);
-        }
-
-        foreach ($availabilityBlocks as $availabilityBlock) {
-            $overlapStart = $availabilityBlock->starts_at->greaterThan($rangeStart)
-                ? $availabilityBlock->starts_at->copy()
-                : $rangeStart->copy();
-            $overlapEnd = $availabilityBlock->ends_at->lessThan($rangeEnd)
-                ? $availabilityBlock->ends_at->copy()
-                : $rangeEnd->copy();
-            $availabilityKey = $availabilityPeriod === 'year'
-                ? $overlapStart->format('Y')
-                : $overlapStart->format('Y-m');
-
-            if (isset($availabilityBreakdown[$availabilityKey])) {
-                $availabilityBreakdown[$availabilityKey]['blocks']++;
-                $availabilityBreakdown[$availabilityKey]['hours'] += max(
-                    0,
-                    $overlapEnd->getTimestamp() - $overlapStart->getTimestamp(),
-                ) / 3600;
-            }
-        }
-
         $timeline = array_values($timeline);
         $appointmentMaximum = max(1, ...array_column($timeline, 'appointments'));
         $revenueMaximum = max(1.0, ...array_column($timeline, 'revenue'));
@@ -827,10 +925,6 @@ class ClinicWorkflowController extends Controller
                 ->whereBetween('created_at', [$rangeStartUtc, $rangeEndUtc])
                 ->sum('applied_amount'),
             'newPatients' => $newPatientsQuery->count(),
-            'availabilityPeriod' => $availabilityPeriod,
-            'availabilityBreakdown' => $availabilityBreakdown,
-            'availabilityBlocks' => $availabilityBlocks->count(),
-            'availabilityBlockedHours' => array_sum(array_column($availabilityBreakdown, 'hours')),
             'timeline' => $timeline,
             'statuses' => $statuses,
             'appointmentMaximum' => $appointmentMaximum,
@@ -1134,12 +1228,6 @@ class ClinicWorkflowController extends Controller
                                 ->select('rfid_cards.id')
                                 ->whereHas('patient.appointments', fn (Builder $appointmentQuery): Builder => $appointmentQuery
                                     ->where('branch_id', $branchId)));
-                    })
-                    ->orWhere(function (Builder $query) use ($branchId): void {
-                        $query->where('record_type', 'AppointmentAvailabilityBlock')
-                            ->whereIn('record_id', AppointmentAvailabilityBlock::query()
-                                ->select('id')
-                                ->where('branch_id', $branchId));
                     })
                     ->orWhere(function (Builder $query) use ($branchId): void {
                         $query->where('record_type', 'DentalRecord')

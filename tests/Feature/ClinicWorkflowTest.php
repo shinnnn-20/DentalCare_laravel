@@ -17,11 +17,13 @@ use App\Models\SmsLog;
 use App\Models\User;
 use Carbon\Constants\UnitValue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -496,7 +498,7 @@ class ClinicWorkflowTest extends TestCase
             ->assertSee('Follow-up date')
             ->assertSee('data-follow-up-time-picker', false)
             ->assertSee('data-follow-up-time-trigger', false)
-            ->assertSee('data-availability-url="'.route('appointments.availability').'"', false)
+            ->assertSee('data-availability-url="'.route('clinic.follow-up-times').'"', false)
             ->assertSee('data-branch-id="'.$branch->id.'"', false)
             ->assertSee('data-exclude-appointment-id="'.$appointment->id.'"', false)
             ->assertSee('name="follow_up_time"', false);
@@ -511,7 +513,7 @@ class ClinicWorkflowTest extends TestCase
             'treatment' => 'Follow-up treatment',
             'treating_dentist_id' => $otherDentist->id,
             'follow_up_date' => '2026-11-17',
-            'follow_up_time' => '14:30',
+            'follow_up_time' => '14:00',
         ])
             ->assertRedirect(route('clinic.appointment-records', [
                 'date' => $appointment->starts_at->toDateString(),
@@ -526,7 +528,7 @@ class ClinicWorkflowTest extends TestCase
             'treating_dentist_id' => $doctor->id,
             'follow_up_date' => '2026-11-17 00:00:00',
         ]);
-        $this->assertSame('2:30 PM', $appointment->fresh()->dentalRecord->formattedFollowUpTime());
+        $this->assertSame('2:00 PM', $appointment->fresh()->dentalRecord->formattedFollowUpTime());
 
         $this->get(route('clinic.appointment-records', [
             'date' => $appointment->starts_at->toDateString(),
@@ -542,7 +544,7 @@ class ClinicWorkflowTest extends TestCase
             ->get(route('clinic.appointment-records'))
             ->assertSee('Follow-up appointments')
             ->assertSee('Nov 17, 2026')
-            ->assertSee('2:30 PM')
+            ->assertSee('2:00 PM')
             ->assertDontSee('Nov 17, 2026 12:00 AM')
             ->assertSee($patient->user->name);
     }
@@ -566,6 +568,43 @@ class ClinicWorkflowTest extends TestCase
             ->assertSessionHasErrors(['diagnosis', 'treatment']);
 
         $this->assertDatabaseCount('dental_records', 0);
+    }
+
+    public function test_dental_record_rejects_follow_up_times_outside_the_clinic_schedule(): void
+    {
+        $this->travelTo(Carbon::parse('2026-11-03 08:00:00', config('clinic.timezone')));
+        $branch = Branch::factory()->create();
+        $staff = User::factory()->create([
+            'role' => 'staff',
+            'branch_id' => $branch->id,
+        ]);
+        $patient = $this->createPatient('P-2026-00310');
+        $appointment = Appointment::factory()
+            ->for($patient)
+            ->for($branch)
+            ->create([
+                'status' => 'in_consultation',
+            ]);
+        $dentist = User::factory()->create([
+            'role' => 'doctor',
+            'branch_id' => $branch->id,
+        ]);
+
+        $this->actingAs($staff)
+            ->from(route('clinic.records.create', $appointment))
+            ->post(route('clinic.records.store', $appointment), [
+                'treating_dentist_id' => $dentist->id,
+                'diagnosis' => 'Routine review',
+                'treatment' => 'Follow-up examination',
+                'follow_up_date' => '2026-11-17',
+                'follow_up_time' => '12:00',
+            ])
+            ->assertSessionHasErrors([
+                'follow_up_time' => 'Choose an available follow-up time for the selected date.',
+            ]);
+
+        $this->assertDatabaseCount('dental_records', 0);
+        $this->assertDatabaseCount('appointment_slots', 0);
     }
 
     public function test_follow_up_time_requires_a_follow_up_date(): void
@@ -781,6 +820,7 @@ class ClinicWorkflowTest extends TestCase
 
     public function test_public_appointment_booking_uses_the_authenticated_patient_profile(): void
     {
+        Storage::fake('local');
         $patientUser = User::factory()->create(['role' => 'patient']);
         $patient = Patient::create([
             'user_id' => $patientUser->id,
@@ -806,6 +846,8 @@ class ClinicWorkflowTest extends TestCase
                 'patient_id' => $otherPatient->id,
                 'service_id' => $service->id,
                 'appointment_date' => $bookingStart->format('Y-m-d'),
+                'payment_method' => 'gcash',
+                'payment_proof' => UploadedFile::fake()->image('receipt.png'),
             ])
             ->assertRedirectToRoute('appointments.index');
 
@@ -906,6 +948,7 @@ class ClinicWorkflowTest extends TestCase
     public function test_multiple_patient_requests_can_share_a_date_until_staff_approves_them(): void
     {
         $this->travelTo('2026-10-04 08:00:00');
+        Storage::fake('local');
 
         $firstPatient = $this->createPatient('P-2026-00020');
         $secondPatient = $this->createPatient('P-2026-00021');
@@ -917,11 +960,19 @@ class ClinicWorkflowTest extends TestCase
         ];
 
         $this->actingAs($firstPatient->user)
-            ->post(route('appointments.store'), $booking)
+            ->post(route('appointments.store'), [
+                ...$booking,
+                'payment_method' => 'gcash',
+                'payment_proof' => UploadedFile::fake()->image('first-receipt.png'),
+            ])
             ->assertRedirectToRoute('appointments.index');
         $firstAppointment = Appointment::query()->where('patient_id', $firstPatient->id)->firstOrFail();
         $this->actingAs($secondPatient->user)
-            ->post(route('appointments.store'), $booking)
+            ->post(route('appointments.store'), [
+                ...$booking,
+                'payment_method' => 'gcash',
+                'payment_proof' => UploadedFile::fake()->image('second-receipt.png'),
+            ])
             ->assertRedirectToRoute('appointments.index')
             ->assertSessionHasNoErrors();
 
@@ -1270,6 +1321,8 @@ class ClinicWorkflowTest extends TestCase
                 'branch_id' => $branchId,
                 'service_id' => $service->id,
                 'appointment_date' => '2026-10-06',
+                'payment_method' => 'gcash',
+                'payment_proof' => UploadedFile::fake()->image('receipt.png'),
             ])
             ->assertSessionHasErrors('appointment_date');
 
@@ -1358,6 +1411,8 @@ class ClinicWorkflowTest extends TestCase
             'branch_id' => $branchId,
             'service_id' => $service->id,
             'appointment_date' => '2026-12-08',
+            'payment_method' => 'gcash',
+            'payment_proof' => UploadedFile::fake()->image('receipt.png'),
         ])->assertSessionHasErrors([
             'appointment_date' => 'Appointments cannot be booked on Feast of the Immaculate Conception. Please select another date.',
         ]);
@@ -1368,6 +1423,7 @@ class ClinicWorkflowTest extends TestCase
     public function test_cancelling_a_date_request_does_not_leave_a_reserved_slot(): void
     {
         $this->travelTo('2026-10-04 08:00:00');
+        Storage::fake('local');
 
         $firstPatient = $this->createPatient('P-2026-00023');
         $secondPatient = $this->createPatient('P-2026-00024');
@@ -1379,7 +1435,11 @@ class ClinicWorkflowTest extends TestCase
         ];
 
         $this->actingAs($firstPatient->user)
-            ->post(route('appointments.store'), $booking)
+            ->post(route('appointments.store'), [
+                ...$booking,
+                'payment_method' => 'gcash',
+                'payment_proof' => UploadedFile::fake()->image('first-receipt.png'),
+            ])
             ->assertRedirectToRoute('appointments.index');
         $appointment = Appointment::firstOrFail();
         $this->get(route('appointments.index'))
@@ -1390,7 +1450,11 @@ class ClinicWorkflowTest extends TestCase
             ->assertSessionHasNoErrors();
 
         $this->actingAs($secondPatient->user)
-            ->post(route('appointments.store'), $booking)
+            ->post(route('appointments.store'), [
+                ...$booking,
+                'payment_method' => 'gcash',
+                'payment_proof' => UploadedFile::fake()->image('second-receipt.png'),
+            ])
             ->assertRedirectToRoute('appointments.index')
             ->assertSessionHasNoErrors();
         $this->assertDatabaseCount('appointments', 2);
@@ -1975,6 +2039,8 @@ class ClinicWorkflowTest extends TestCase
             ->get(route('clinic.bills.create', $appointment))
             ->assertSee('Senior/PWD Card ID')
             ->assertSee('data-discount-card-number', false)
+            ->assertSee('maxlength="20"', false)
+            ->assertSee('pattern="\\d{2}-\\d{4,5}-\\d{3}-\\d{6,7}"', false)
             ->assertSee('RR-PPMM-BBB-NNNNNNN')
             ->assertSee('SS-PPMM-BBB-NNNNNN');
 
@@ -2011,7 +2077,58 @@ class ClinicWorkflowTest extends TestCase
     {
         return [
             'senior LGU variation' => ['senior', '01-02030-004-1234567'],
+            'senior standard example' => ['senior', '01-0203-004-123456'],
             'PWD standard format' => ['pwd', '01-0203-004-1234567'],
+            'PWD LGU variation' => ['pwd', '01-02030-004-1234567'],
+        ];
+    }
+
+    #[DataProvider('invalidCardDiscountTypes')]
+    public function test_senior_and_pwd_card_numbers_must_match_their_format(
+        string $discountType,
+        string $cardNumber,
+        string $errorMessage,
+    ): void {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $patient = $this->createPatient('P-2026-00311');
+        $service = Service::factory()->create(['price' => 12000]);
+        $appointment = Appointment::factory()->for($patient)->for($service)->create([
+            'status' => 'in_consultation',
+        ]);
+        $treatingDentist = User::factory()->create([
+            'role' => 'doctor',
+            'branch_id' => $appointment->branch_id,
+        ]);
+        DentalRecord::factory()->for($patient)->for($appointment)->create([
+            'treating_dentist_id' => $treatingDentist->id,
+        ]);
+
+        $this->actingAs($staff)
+            ->from(route('clinic.bills.create', $appointment))
+            ->post(route('clinic.bills.store', $appointment), [
+                'discount_type' => $discountType,
+                'discount_card_number' => $cardNumber,
+            ])
+            ->assertSessionHasErrors([
+                'discount_card_number' => $errorMessage,
+            ]);
+
+        $this->assertDatabaseCount('bills', 0);
+    }
+
+    public static function invalidCardDiscountTypes(): array
+    {
+        return [
+            'Senior card with too few serial digits' => [
+                'senior',
+                '01-0203-004-12345',
+                'Enter a valid Senior card ID using the displayed digit groups and hyphens.',
+            ],
+            'PWD card with too few serial digits' => [
+                'pwd',
+                '01-0203-004-123456',
+                'Enter a valid PWD card ID using the displayed digit groups and hyphens.',
+            ],
         ];
     }
 
@@ -2960,6 +3077,7 @@ class ClinicWorkflowTest extends TestCase
     public function test_service_duration_does_not_limit_date_only_requests(): void
     {
         $this->travelTo('2026-10-04 08:00:00');
+        Storage::fake('local');
 
         $firstPatient = $this->createPatient('P-2026-00036');
         $secondPatient = $this->createPatient('P-2026-00037');
@@ -2975,6 +3093,8 @@ class ClinicWorkflowTest extends TestCase
                 'branch_id' => $this->generalTriasBranchId(),
                 'service_id' => $service->id,
                 'appointment_date' => '2026-10-05',
+                'payment_method' => 'gcash',
+                'payment_proof' => UploadedFile::fake()->image('first-receipt.png'),
             ])
             ->assertRedirectToRoute('appointments.index');
 
@@ -2983,6 +3103,8 @@ class ClinicWorkflowTest extends TestCase
                 'branch_id' => $this->generalTriasBranchId(),
                 'service_id' => $service->id,
                 'appointment_date' => '2026-10-05',
+                'payment_method' => 'gcash',
+                'payment_proof' => UploadedFile::fake()->image('second-receipt.png'),
             ])
             ->assertRedirectToRoute('appointments.index')
             ->assertSessionHasNoErrors();

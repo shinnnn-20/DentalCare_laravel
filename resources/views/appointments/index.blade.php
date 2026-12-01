@@ -105,14 +105,68 @@
                     <div id="appointment-service-browser" class="hidden min-w-0" data-service-browser>
                         <p class="hidden mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800" role="status" data-service-browser-empty>Choose a branch to view its available services.</p>
                         @php($serviceCategories = $services->groupBy('category'))
-                        <label class="form-label">Service category
-                            <select class="form-input" data-service-category-picker disabled>
+                        <div class="form-label relative" data-service-category-control>
+                            <span>Service category</span>
+                            <button
+                                class="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-sm font-medium text-slate-800 shadow-sm transition hover:border-teal-300 focus:border-teal-600 focus:outline-none focus:ring-4 focus:ring-teal-100/80 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                                type="button"
+                                aria-expanded="false"
+                                aria-controls="appointment-service-category-menu"
+                                data-service-category-trigger
+                                disabled
+                            >
+                                <span class="flex min-w-0 items-center gap-3">
+                                    <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-teal-50 text-teal-800" aria-hidden="true">
+                                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                                            <rect x="4" y="4" width="6" height="6" rx="1"></rect>
+                                            <rect x="14" y="4" width="6" height="6" rx="1"></rect>
+                                            <rect x="4" y="14" width="6" height="6" rx="1"></rect>
+                                            <rect x="14" y="14" width="6" height="6" rx="1"></rect>
+                                        </svg>
+                                    </span>
+                                    <span class="truncate" data-service-category-trigger-label>Choose a category...</span>
+                                </span>
+                                <svg class="h-4 w-4 shrink-0 text-slate-500 transition-transform" data-service-category-trigger-chevron viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"></path>
+                                </svg>
+                            </button>
+                            <div id="appointment-service-category-menu" class="absolute left-0 right-0 top-full z-40 mt-2 hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl ring-1 ring-slate-950/5" data-service-category-menu>
+                                <div class="border-b border-slate-100 p-3">
+                                    <label class="sr-only" for="appointment-service-category-search">Search service categories</label>
+                                    <input
+                                        id="appointment-service-category-search"
+                                        class="form-input"
+                                        type="search"
+                                        placeholder="Search categories..."
+                                        autocomplete="off"
+                                        data-service-category-search
+                                    >
+                                </div>
+                                <div class="max-h-60 overflow-y-auto p-1.5" role="group" aria-label="Service categories" data-service-category-options>
+                                    @foreach ($serviceCategories as $category => $categoryServices)
+                                        <button
+                                            class="flex min-h-10 w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm text-slate-700 transition hover:bg-teal-50 hover:text-teal-900 focus-visible:bg-teal-50 focus-visible:outline-none aria-pressed:bg-teal-50 aria-pressed:font-semibold aria-pressed:text-teal-900 disabled:cursor-not-allowed disabled:opacity-40"
+                                            type="button"
+                                            data-service-category-option
+                                            data-category-index="{{ $loop->index }}"
+                                            data-category-name="{{ $category ?: 'Other Services' }}"
+                                            aria-pressed="false"
+                                            disabled
+                                        >
+                                            <span class="min-w-0 truncate">{{ $category ?: 'Other Services' }}</span>
+                                            <span class="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500" data-service-category-count data-total-count="{{ $categoryServices->count() }}">{{ $categoryServices->count() }} {{ $categoryServices->count() === 1 ? 'service' : 'services' }}</span>
+                                        </button>
+                                    @endforeach
+                                </div>
+                                <p class="hidden px-4 py-5 text-center text-sm text-slate-500" role="status" data-service-category-no-results>No categories match your search.</p>
+                            </div>
+                            <select class="hidden" data-service-category-picker aria-hidden="true" tabindex="-1" disabled>
                                 <option value="">Choose a category...</option>
                                 @foreach ($serviceCategories as $category => $categoryServices)
                                     <option value="{{ $loop->index }}">{{ $category ?: 'Other Services' }}</option>
                                 @endforeach
                             </select>
-                        </label>
+                        </div>
                         <div class="min-w-0">
                         @foreach ($serviceCategories as $category => $categoryServices)
                             <div class="hidden min-w-0 rounded-xl border border-slate-200 bg-white p-3" data-service-category-card data-category-index="{{ $loop->index }}">
@@ -201,26 +255,25 @@
                     <p class="hidden rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800 sm:col-span-2 xl:col-span-12" data-sunday-error role="alert">The Dental Clinic is closed on Sundays. Please select another date.</p>
                 @endif
                 @if (auth()->user()->role === 'patient')
-                    <label class="form-label sm:col-span-2 xl:col-span-6">Payment method
-                        <select class="form-input" name="payment_method" data-patient-payment-method required>
-                            <option value="walk_in" @selected(old('payment_method', 'walk_in') === 'walk_in')>Pay at clinic (walk-in)</option>
-                            <option value="gcash" @selected(old('payment_method') === 'gcash')>GCash (receipt review)</option>
-                        </select>
+                    <input type="hidden" name="payment_method" value="gcash" data-patient-payment-method>
+                    <div class="form-label sm:col-span-2 xl:col-span-6">
+                        <span>Payment method</span>
+                        <p class="mt-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-800">GCash (receipt review)</p>
                         @error('payment_method')
                             <span class="mt-1 block text-sm text-rose-700">{{ $message }}</span>
                         @enderror
-                    </label>
+                    </div>
                 @endif
                 <label class="form-label sm:col-span-2 xl:col-span-12">Notes <span class="font-normal text-slate-400">(optional)</span><input class="form-input" name="notes" maxlength="2000" placeholder="Reason for visit" value="{{ old('notes') }}"></label>
                 @if (auth()->user()->role === 'patient')
-                    <section class="grid gap-4 rounded-2xl border border-teal-200 bg-teal-50/60 p-4 sm:col-span-2 sm:p-5 xl:col-span-12" data-gcash-receipt-panel @class(['hidden' => old('payment_method', 'walk_in') !== 'gcash'])>
+                    <section class="grid gap-4 rounded-2xl border border-teal-200 bg-teal-50/60 p-4 sm:col-span-2 sm:p-5 xl:col-span-12" data-gcash-receipt-panel>
                         <div>
                             <h3 class="font-semibold text-slate-900">GCash receipt for appointment review</h3>
-                            <p class="mt-1 text-sm text-slate-700">Use the clinic's GCash QR code as arranged with the clinic, then upload your receipt screenshot. No preset payment amount is required when booking. Staff must verify the receipt before they can approve your appointment. Receipt verification does not approve the appointment or pay your final bill.</p>
+                            <p class="mt-1 text-sm text-slate-700">Pay at least {{ config('clinic.currency_symbol') }}300 toward the appointment fee using the clinic's GCash QR code, then upload your receipt screenshot. Staff must verify that the receipt meets the minimum before approving your appointment. Receipt verification does not approve the appointment or pay your final bill.</p>
                         </div>
                         <img class="mx-auto w-full max-w-64 rounded-xl border border-slate-200 bg-white p-2" src="{{ asset('images/gcash-deposit-qr.png') }}" alt="Clinic GCash payment QR code">
                         <label class="form-label">Upload GCash receipt screenshot
-                            <input class="form-input" type="file" name="payment_proof" accept="image/jpeg,image/png,image/webp" data-payment-proof required @disabled(old('payment_method', 'walk_in') !== 'gcash')>
+                            <input class="form-input" type="file" name="payment_proof" accept="image/jpeg,image/png,image/webp" data-payment-proof required>
                             <span class="mt-1 block text-xs font-normal text-slate-500">JPG, PNG, or WebP; maximum 5 MB.</span>
                             @error('payment_proof')
                                 <span class="mt-1 block text-sm text-rose-700">{{ $message }}</span>
@@ -417,7 +470,7 @@
                             )
                                 <a class="btn-small" href="{{ route('appointments.payment-proof', $appointment) }}" target="_blank" rel="noopener">View receipt screenshot</a>
                                 @if ($appointment->payment_proof_status === 'pending_review')
-                                    <form method="POST" action="{{ route('clinic.appointments.payment-proof.review', $appointment) }}" data-confirm="Confirm that the GCash receipt matches the payment received?" data-confirm-title="Verify GCash receipt" data-confirm-accept="Verify receipt">
+                                    <form method="POST" action="{{ route('clinic.appointments.payment-proof.review', $appointment) }}" data-confirm="Confirm the GCash receipt shows at least {{ config('clinic.currency_symbol') }}300 and matches the payment details?" data-confirm-title="Verify GCash receipt" data-confirm-accept="Verify receipt">
                                         @csrf
                                         @method('PATCH')
                                         <input type="hidden" name="status" value="verified">
@@ -511,7 +564,7 @@
                                             $appointment->payment_method === 'gcash'
                                             && $appointment->payment_proof_status !== 'verified'
                                         )
-                                            <p class="max-w-48 text-xs font-medium text-amber-800">Verify the GCash receipt before approving.</p>
+                                            <p class="max-w-48 text-xs font-medium text-amber-800">Verify the GCash receipt meets the {{ config('clinic.currency_symbol') }}300 minimum before approving.</p>
                                         @elseif (! in_array($appointment->type, ['online', 'appointment'], true))
                                             <form method="POST" action="{{ route('appointments.transition', [$appointment, 'approve']) }}" data-confirm="Approve this appointment for the selected date?" data-confirm-title="Approve appointment" data-confirm-accept="Approve">@csrf<button class="btn-small">Approve</button></form>
                                         @elseif (
@@ -1110,6 +1163,14 @@
             const serviceBrowserEmpty = form.querySelector('[data-service-browser-empty]');
             const serviceMessage = form.querySelector('[data-service-message]');
             const serviceCategoryPicker = form.querySelector('[data-service-category-picker]');
+            const serviceCategoryControl = form.querySelector('[data-service-category-control]');
+            const serviceCategoryTrigger = form.querySelector('[data-service-category-trigger]');
+            const serviceCategoryTriggerLabel = form.querySelector('[data-service-category-trigger-label]');
+            const serviceCategoryTriggerChevron = form.querySelector('[data-service-category-trigger-chevron]');
+            const serviceCategoryMenu = form.querySelector('[data-service-category-menu]');
+            const serviceCategorySearch = form.querySelector('[data-service-category-search]');
+            const serviceCategoryOptions = Array.from(form.querySelectorAll('[data-service-category-option]'));
+            const serviceCategoryNoResults = form.querySelector('[data-service-category-no-results]');
             const serviceCategoryCards = Array.from(form.querySelectorAll('[data-service-category-card]'));
             const treatmentsList = form.querySelector('[data-selected-treatments-list]');
             const countBadge = form.querySelector('[data-selected-count-badge]');
@@ -1134,11 +1195,89 @@
             serviceBrowserToggle?.addEventListener('click', () => {
                 setServiceBrowserOpen(serviceBrowserToggle.getAttribute('aria-expanded') !== 'true');
             });
+            const filterServiceCategoryOptions = () => {
+                const searchTerm = serviceCategorySearch?.value.trim().toLocaleLowerCase() || '';
+                let visibleOptions = 0;
+
+                serviceCategoryOptions.forEach((option) => {
+                    const isMatch = (option.dataset.categoryName || '').toLocaleLowerCase().includes(searchTerm);
+                    option.classList.toggle('hidden', !isMatch);
+                    visibleOptions += Number(isMatch);
+                });
+
+                serviceCategoryNoResults?.classList.toggle('hidden', visibleOptions > 0);
+            };
+            const setServiceCategoryMenuOpen = (isOpen, returnFocus = false) => {
+                serviceCategoryMenu?.classList.toggle('hidden', !isOpen);
+                serviceCategoryTrigger?.setAttribute('aria-expanded', String(isOpen));
+                serviceCategoryTriggerChevron?.classList.toggle('rotate-180', isOpen);
+
+                if (isOpen) {
+                    if (serviceCategorySearch) {
+                        serviceCategorySearch.value = '';
+                        filterServiceCategoryOptions();
+                        requestAnimationFrame(() => serviceCategorySearch.focus());
+                    }
+                } else if (returnFocus) {
+                    serviceCategoryTrigger?.focus();
+                }
+            };
+            serviceCategoryTrigger?.addEventListener('click', () => {
+                setServiceCategoryMenuOpen(serviceCategoryTrigger.getAttribute('aria-expanded') !== 'true');
+            });
+            serviceCategorySearch?.addEventListener('input', filterServiceCategoryOptions);
+            serviceCategorySearch?.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape') {
+                    setServiceCategoryMenuOpen(false, true);
+                } else if (event.key === 'ArrowDown' || event.key === 'Enter') {
+                    event.preventDefault();
+                    serviceCategoryOptions.find((option) => !option.classList.contains('hidden') && !option.disabled)?.focus();
+                }
+            });
+            serviceCategoryOptions.forEach((optionButton) => {
+                optionButton.addEventListener('click', () => {
+                    if (!serviceCategoryPicker || optionButton.disabled) {
+                        return;
+                    }
+
+                    serviceCategoryPicker.value = optionButton.dataset.categoryIndex || '';
+                    serviceCategoryPicker.dispatchEvent(new Event('change', { bubbles: true }));
+                    setServiceCategoryMenuOpen(false, true);
+                });
+                optionButton.addEventListener('keydown', (event) => {
+                    if (event.key === 'Escape') {
+                        setServiceCategoryMenuOpen(false, true);
+                    }
+                });
+            });
+            document.addEventListener('click', (event) => {
+                if (serviceCategoryControl && !serviceCategoryControl.contains(event.target)) {
+                    setServiceCategoryMenuOpen(false);
+                }
+            });
             const updateVisibleServiceCategory = () => {
                 serviceCategoryCards.forEach((categoryCard) => {
                     const isSelectedCategory = categoryCard.dataset.categoryIndex === serviceCategoryPicker?.value
                         && categoryCard.dataset.available === 'true';
                     categoryCard.classList.toggle('hidden', !isSelectedCategory);
+                });
+                const selectedCategory = serviceCategoryPicker?.selectedOptions[0];
+                if (serviceCategoryTriggerLabel) {
+                    serviceCategoryTriggerLabel.textContent = serviceCategoryPicker?.value
+                        ? selectedCategory?.textContent.trim() || 'Choose a category...'
+                        : 'Choose a category...';
+                }
+                if (serviceCategoryTrigger) {
+                    serviceCategoryTrigger.disabled = Boolean(serviceCategoryPicker?.disabled);
+                }
+                serviceCategoryOptions.forEach((optionButton) => {
+                    const categoryOption = Array.from(serviceCategoryPicker?.options || [])
+                        .find((option) => option.value === optionButton.dataset.categoryIndex);
+                    optionButton.disabled = !categoryOption || categoryOption.disabled || Boolean(serviceCategoryPicker?.disabled);
+                    optionButton.setAttribute(
+                        'aria-pressed',
+                        String(optionButton.dataset.categoryIndex === serviceCategoryPicker?.value),
+                    );
                 });
             };
 
@@ -1406,6 +1545,15 @@
                             .find((option) => option.value === categoryCard.dataset.categoryIndex);
                         if (categoryOption) {
                             categoryOption.disabled = !categoryAvailable;
+                        }
+                        const categoryOptionButton = serviceCategoryOptions.find(
+                            (option) => option.dataset.categoryIndex === categoryCard.dataset.categoryIndex,
+                        );
+                        const categoryCount = categoryOptionButton?.querySelector('[data-service-category-count]');
+                        if (categoryCount) {
+                            categoryCount.textContent = branchId
+                                ? `${availableCount} ${availableCount === 1 ? 'service' : 'services'}`
+                                : `${categoryCount.dataset.totalCount} ${Number(categoryCount.dataset.totalCount) === 1 ? 'service' : 'services'}`;
                         }
                     }
                 });

@@ -55,6 +55,56 @@ class AppointmentCompletionTest extends TestCase
         $this->assertSame('billed', $appointment->fresh()->status);
     }
 
+    public function test_staff_can_record_and_view_a_patient_receipt_reference(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        [, $bill] = $this->createBillableVisit();
+        $referenceNumber = 'GCASH-2026-REF-0081';
+
+        $this->actingAs($staff)
+            ->get(route('clinic.billing.index'))
+            ->assertSee('Patient receipt reference (optional)');
+
+        $this->post(route('clinic.payments.store', $bill), [
+            'method' => 'gcash',
+            'amount' => '500.00',
+            'applied_amount' => '500.00',
+            'external_reference_number' => "  {$referenceNumber}  ",
+        ])->assertRedirect();
+
+        $payment = Payment::query()->where('bill_id', $bill->id)->sole();
+        $this->assertSame($referenceNumber, $payment->external_reference_number);
+
+        $this->get(route('clinic.billing.index'))
+            ->assertSee('Patient receipt reference: '.$referenceNumber);
+
+        $this->get(route('receipts.show', $payment->receipt))
+            ->assertSee('Patient receipt reference')
+            ->assertSee($referenceNumber);
+    }
+
+    public function test_overlong_patient_receipt_reference_is_rejected_without_recording_payment(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        [, $bill] = $this->createBillableVisit();
+
+        $this->actingAs($staff)
+            ->from(route('clinic.billing.index'))
+            ->post(route('clinic.payments.store', $bill), [
+                'method' => 'gcash',
+                'amount' => '500.00',
+                'applied_amount' => '500.00',
+                'external_reference_number' => str_repeat('R', 101),
+            ])
+            ->assertSessionHasErrors([
+                'external_reference_number' => 'The patient receipt reference may not exceed 100 characters.',
+            ]);
+
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('receipts', 0);
+        $this->assertSame('unpaid', $bill->fresh()->payment_status);
+    }
+
     public function test_full_payment_after_treatment_automatically_completes_the_appointment_once(): void
     {
         $staff = User::factory()->create(['role' => 'staff']);

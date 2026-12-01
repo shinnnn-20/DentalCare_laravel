@@ -227,9 +227,6 @@ class StaffAccountBranchAccessTest extends TestCase
         ])->assertRedirect(route('dashboard'));
 
         $this->get(route('dashboard'))->assertOk();
-        $this->get(route('clinic.availability.index'))
-            ->assertOk()
-            ->assertSee('Appointment availability');
         $this->get(route('admin.staff.index'))
             ->assertOk()
             ->assertSee('Dasmarinas Dentist')
